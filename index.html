@@ -47,7 +47,7 @@
         .details-item { margin: 10px 0; display: flex; align-items: center; gap: 10px; color: #444; font-weight: 600; }
         .btn-about { width: 100%; background: #e4e6eb; border: none; padding: 10px; border-radius: 6px; font-weight: 700; margin-top: 10px; cursor: pointer; font-size: 14px; color: #050505; }
         
-        .post-card { background: #fff; margin-top: 10px; border-top: 1px solid #ddd; border-bottom: 1px solid #ddd; content-visibility: auto; contain-intrinsic-size: auto 380px; }
+        .post-card { background: #fff; margin-top: 10px; border-top: 1px solid #ddd; border-bottom: 1px solid #ddd; }
         .post-card.locked-post { opacity: 0.75; border: 2px dashed #ff4500; }
         .post-header { display: flex; justify-content: space-between; align-items: flex-start; padding: 12px 16px 8px; }
         .post-user-area { display: flex; gap: 10px; align-items: center; cursor: pointer; }
@@ -182,7 +182,7 @@
         </div>
 
         <div id="postsFeed">
-            <div style="text-align: center; padding: 30px; color: #65676b; font-weight: 600;">جاري تحميل المنشورات انتظر قليلآ .</div>
+            <div style="text-align: center; padding: 30px; color: #65676b; font-weight: 600;">جاري تحميل المنشورات من السحابة...</div>
         </div>
     </div>
 
@@ -334,17 +334,39 @@
         <div class="admin-btn" onclick="openPostModal()" title="إنشاء منشور جديد"><i class="fa-solid fa-plus"></i></div>
         <div class="admin-btn" onclick="document.getElementById('storyFilePicker').click()" title="إضافة أو تغيير القصة" style="background: #ff4500;"><i class="fa-solid fa-circle-plus"></i></div>
         <div class="admin-btn" onclick="manageAccounts()" title="إدارة الحسابات والتوثيق" style="background: #2e8b57; font-size: 18px;"><i class="fa-solid fa-users-gear"></i></div>
-        <div class="admin-btn" onclick="changeAdminPassword()" title="تغيير كلمة السر في السحابة" style="background: #6a1b9a; font-size: 18px;"><i class="fa-solid fa-key"></i></div>
     </div>
     <div class="admin-lock" onclick="handleLockClick()"></div>
 
-    <script>
-        const DEFAULT_PASSWORDS = ["@odayoday@", "12345"];
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+        import { getAnalytics } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-analytics.js";
+        import {
+            getFirestore,
+            doc,
+            setDoc,
+            onSnapshot,
+            enableNetwork
+        } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 
-        try {
-            window.history.pushState({ page: "main" }, "", window.location.href);
-        } catch (e) {}
+        const firebaseConfig = {
+            apiKey: "AIzaSyBb1g5xRJD645WqaEc27FnwKJBxHM-iOIU",
+            authDomain: "hadeel-c485c.firebaseapp.com",
+            projectId: "hadeel-c485c",
+            storageBucket: "hadeel-c485c.firebasestorage.app",
+            messagingSenderId: "388564213731",
+            appId: "1:388564213731:web:8647079e92378b03078ad6",
+            measurementId: "G-N5FY9ZDZ1X"
+        };
 
+        const app = initializeApp(firebaseConfig);
+        try { getAnalytics(app); } catch (e) {}
+        const db = getFirestore(app);
+        enableNetwork(db).catch(() => {});
+
+        const profileDocRef = doc(db, "siteData", "profile");
+        const postsDocRef = doc(db, "siteData", "posts");
+
+        window.history.pushState({ page: "main" }, "", window.location.href);
         window.isAdmin = false;
         window.currentPostIdForComment = null;
         window.currentEditingPostId = null;
@@ -353,48 +375,104 @@
         let lockClickCount = 0;
         let lockTimer = null;
         window.visibleRepliesMap = {};
-        window.cloudSyncReady = false;
-        window.pendingCloudSave = false;
 
-        // معرف جلسة مؤقت في الذاكرة فقط (بدون تخزين محلي)
+        // معرف جلسة في الذاكرة فقط (بدون تخزين دائم في localStorage)
         window.currentDeviceId = 'dev_' + Math.random().toString(36).substring(2, 11);
 
-        // الحالة الافتراضية في الذاكرة حتى تصل بيانات Firestore
-        window.accounts = [ { id: 1, name: "Hadeel AL-Shami", avatar: "", isMain: true, isVerified: true, link: "" } ];
+        // الحالة السحابية (بدون الاعتماد على localStorage)
+        window.accounts = [{ id: 1, name: "Hadeel AL-Shami", avatar: "", isMain: true, isVerified: true, link: "" }];
         window.coverImgUrl = "";
         window.bioText = " .....<br>";
         window.activeStory = { mediaUrl: "", mediaType: "", time: Date.now(), viewers: [] };
-        window.cloudAdminPassword = "";
-        window.deletedPostIds = [];
-        window.lastUpdatedAt = 0;
         window.posts = [];
 
-        function safePushState(state) {
+        let profileLoaded = false;
+        let postsLoaded = false;
+
+        async function saveProfileCloud() {
             try {
-                window.history.pushState(state, '');
-            } catch (e) {}
+                await setDoc(profileDocRef, {
+                    accounts: window.accounts,
+                    coverImgUrl: window.coverImgUrl || "",
+                    bioText: window.bioText || " .....<br>",
+                    activeStory: window.activeStory || { mediaUrl: "", mediaType: "", time: Date.now(), viewers: [] },
+                    updatedAt: Date.now()
+                }, { merge: true });
+            } catch (error) {
+                console.error("خطأ في حفظ بيانات الملف الشخصي على Firebase:", error);
+                alert("تعذر حفظ التعديلات على السحابة. تحقق من صلاحيات Firestore.");
+            }
         }
 
-        // حفظ سحابي فقط (بدون أي تخزين محلي)
-        window.saveDataCloud = function(options = {}) {
-            const skipCloud = !!options.skipCloud;
-            window.lastUpdatedAt = Date.now();
-            if (!skipCloud && typeof window.syncToFirebaseCloud === 'function') {
-                window.syncToFirebaseCloud();
-            } else if (!skipCloud) {
-                window.pendingCloudSave = true;
+        async function savePostsCloud() {
+            try {
+                await setDoc(postsDocRef, {
+                    items: window.posts || [],
+                    updatedAt: Date.now()
+                });
+            } catch (error) {
+                console.error("خطأ في حفظ المنشورات على Firebase:", error);
+                alert("تعذر حفظ المنشورات على السحابة. تحقق من حجم الملفات أو صلاحيات Firestore.");
             }
+        }
+
+        window.saveDataLocal = function() {
+            saveProfileCloud();
+            savePostsCloud();
         };
+
+        window.saveProfileOnlyCloud = saveProfileCloud;
+        window.savePostsOnlyCloud = savePostsCloud;
+
+        // جلب فوري ومباشر لأي زائر عند فتح الموقع
+        onSnapshot(profileDocRef, (snap) => {
+            profileLoaded = true;
+            if (snap.exists()) {
+                const data = snap.data();
+                if (Array.isArray(data.accounts) && data.accounts.length > 0) window.accounts = data.accounts;
+                window.coverImgUrl = data.coverImgUrl || "";
+                window.bioText = data.bioText || " .....<br>";
+                window.activeStory = data.activeStory || { mediaUrl: "", mediaType: "", time: Date.now(), viewers: [] };
+            }
+            updateCoverDisplay();
+            updateMainProfileVerificationDisplay();
+            updateMainProfileNameDisplay();
+            const bioEl = document.getElementById('bioTextContainer');
+            if (bioEl) bioEl.innerHTML = window.bioText;
+            updateStoryUI();
+            if (postsLoaded) renderFeed();
+        }, (err) => {
+            console.error("خطأ في جلب الملف الشخصي:", err);
+            profileLoaded = true;
+            if (postsLoaded) renderFeed();
+        });
+
+        onSnapshot(postsDocRef, (snap) => {
+            postsLoaded = true;
+            if (snap.exists()) {
+                const data = snap.data();
+                window.posts = Array.isArray(data.items) ? data.items : [];
+            } else {
+                window.posts = [];
+            }
+            renderFeed();
+            if (window.currentPostIdForComment !== null && document.getElementById('commentsModal').style.display === 'flex') {
+                openComments(window.currentPostIdForComment);
+            }
+        }, (err) => {
+            console.error("خطأ في جلب المنشورات:", err);
+            postsLoaded = true;
+            renderFeed();
+        });
 
         window.initUI = function() {
             updateCoverDisplay();
             updateMainProfileVerificationDisplay();
             updateMainProfileNameDisplay();
             let bioEl = document.getElementById('bioTextContainer');
-            if(bioEl) bioEl.innerHTML = window.bioText;
+            if (bioEl) bioEl.innerHTML = window.bioText;
             updateStoryUI();
-            renderFeed();
-        }
+        };
 
         window.getTimeAgo = function(timestamp) {
             if (!timestamp) return "منذ لحظات";
@@ -413,7 +491,7 @@
             if (months < 12) return `منذ ${months} شهر`;
             let years = Math.floor(days / 365);
             return `منذ ${years} سنة`;
-        }
+        };
 
         window.renderReactionsHtml = function(reactionsStr, reactionType = "😆") {
             let countVal = reactionsStr !== undefined && reactionsStr !== null && reactionsStr !== "undefined" ? String(reactionsStr).replace(/[^\d]/g, '') : "";
@@ -429,7 +507,7 @@
                     <span style="margin-right: 4px;">${countVal}</span>
                 </div>
             `;
-        }
+        };
 
         window.togglePostLike = function(btn) {
             const icon = btn.querySelector('i');
@@ -442,9 +520,9 @@
                 icon.classList.remove('fa-regular');
                 icon.classList.add('fa-solid');
             }
-        }
+        };
 
-        window.compressImage = function(file, maxWidth = 720, maxHeight = 720, quality = 0.68) {
+        window.compressImage = function(file, maxWidth = 800, maxHeight = 800, quality = 0.75) {
             return new Promise((resolve, reject) => {
                 const reader = new FileReader();
                 reader.readAsDataURL(file);
@@ -470,7 +548,7 @@
                 };
                 reader.onerror = error => reject(error);
             });
-        }
+        };
 
         window.compressVideo = function(file) {
             return new Promise((resolve) => {
@@ -479,7 +557,7 @@
                 reader.onerror = function() { resolve(""); };
                 reader.readAsDataURL(file);
             });
-        }
+        };
 
         window.handleLockClick = function() {
             lockClickCount++;
@@ -491,7 +569,7 @@
                 clearTimeout(lockTimer);
                 lockTimer = setTimeout(() => { lockClickCount = 0; }, 800);
             }
-        }
+        };
 
         window.updateAvatarDisplay = function(imgElementId, iconElementId, avatarUrl) {
             let imgEl = document.getElementById(imgElementId);
@@ -511,7 +589,7 @@
                     iconEl.style.display = 'block';
                 }
             }
-        }
+        };
 
         window.updateCoverDisplay = function() {
             let coverEl = document.getElementById('coverImg');
@@ -524,7 +602,7 @@
                     coverEl.style.display = 'none';
                 }
             }
-        }
+        };
 
         window.updateStoryUI = function() {
             let wrapper = document.getElementById('avatarWrapper');
@@ -533,27 +611,25 @@
             } else {
                 wrapper.classList.remove('has-story');
             }
-        }
+        };
+
+        const badgeSvg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="256" height="256" viewBox="0 0 256 256" xml:space="preserve"><g style="stroke: none; stroke-width: 0; stroke-dasharray: none; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; fill: none; fill-rule: nonzero; opacity: 1;" transform="translate(1.4065934065934016 1.4065934065934016) scale(2.81 2.81)"><path d="M 49.66 1.125 L 49.66 1.125 c 4.67 -2.393 10.394 -0.859 13.243 3.548 l 0 0 c 1.784 2.761 4.788 4.495 8.071 4.66 l 0 0 c 5.241 0.263 9.431 4.453 9.694 9.694 v 0 c 0.165 3.283 1.899 6.286 4.66 8.071 l 0 0 c 4.407 2.848 5.941 8.572 3.548 13.242 l 0 0 c -1.499 2.926 -1.499 6.394 0 9.319 l 0 0 c 2.393 4.67 0.859 10.394 -3.548 13.242 l 0 0 c -2.761 1.784 -4.495 4.788 -4.66 8.071 v 0 c -0.263 5.241 -4.453 9.431 -9.694 9.694 h 0 c -3.283 0.165 -6.286 1.899 -8.071 4.66 l 0 0 c -2.848 4.407 -8.572 5.941 -13.242 3.548 l 0 0 c -2.926 -1.499 -6.394 -1.499 -9.319 0 l 0 0 c -4.67 2.393 -10.394 0.859 -13.242 -3.548 l 0 0 c -1.784 -2.761 -4.788 -4.495 -8.071 -4.66 h 0 c -5.241 -0.263 -9.431 -4.453 -9.694 -9.694 l 0 0 c -0.165 -3.283 -1.899 -6.286 -4.66 -8.071 l 0 0 C 0.266 60.054 -1.267 54.33 1.125 49.66 l 0 0 c 1.499 -2.926 1.499 -6.394 0 -9.319 l 0 0 c -2.393 -4.67 -0.859 -10.394 3.548 -13.242 l 0 0 c 2.761 -1.784 4.495 -4.788 4.66 -8.071 l 0 0 c 0.263 -5.241 4.453 -9.431 9.694 -9.694 l 0 0 c 3.283 -0.165 6.286 -1.899 8.071 -4.66 l 0 0 c 2.848 -4.407 8.572 -5.941 13.242 -3.548 l 0 0 C 43.266 2.624 46.734 2.624 49.66 1.125 z" style="stroke: none; stroke-width: 1; stroke-dasharray: none; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; fill: rgb(0,131,249); fill-rule: nonzero; opacity: 1;" transform=" matrix(1 0 0 1 0 0) " stroke-linecap="round"/><polygon points="36.94,66.3 36.94,66.3 36.94,46.9 36.94,46.9 62.8,35.34 72.5,45.04 " style="stroke: none; stroke-width: 1; stroke-dasharray: none; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; fill: rgb(0,119,227); fill-rule: nonzero; opacity: 1;" transform="  matrix(1 0 0 1 0 0) "/><polygon points="36.94,66.3 17.5,46.87 27.2,37.16 36.94,46.9 60.11,23.7 69.81,33.39 " style="stroke: none; stroke-width: 1; stroke-dasharray: none; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; fill: rgb(255,255,255); fill-rule: nonzero; opacity: 1;" transform="  matrix(1 0 0 1 0 0) "/></g></svg>`;
 
         window.getVerifiedBadgeHtml = function(accOrId) {
             let acc = null;
             if (typeof accOrId === 'object' && accOrId !== null) acc = accOrId;
             else if (typeof accOrId === 'number' || typeof accOrId === 'string') acc = window.accounts.find(a => a.id == accOrId);
-            if (acc && acc.isVerified) {
-                return `<span class="verified-badge" title="حساب موثق"><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="256" height="256" viewBox="0 0 256 256" xml:space="preserve"><g style="stroke: none; stroke-width: 0; stroke-dasharray: none; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; fill: none; fill-rule: nonzero; opacity: 1;" transform="translate(1.4065934065934016 1.4065934065934016) scale(2.81 2.81)"><path d="M 49.66 1.125 L 49.66 1.125 c 4.67 -2.393 10.394 -0.859 13.243 3.548 l 0 0 c 1.784 2.761 4.788 4.495 8.071 4.66 l 0 0 c 5.241 0.263 9.431 4.453 9.694 9.694 v 0 c 0.165 3.283 1.899 6.286 4.66 8.071 l 0 0 c 4.407 2.848 5.941 8.572 3.548 13.242 l 0 0 c -1.499 2.926 -1.499 6.394 0 9.319 l 0 0 c 2.393 4.67 0.859 10.394 -3.548 13.242 l 0 0 c -2.761 1.784 -4.495 4.788 -4.66 8.071 v 0 c -0.263 5.241 -4.453 9.431 -9.694 9.694 h 0 c -3.283 0.165 -6.286 1.899 -8.071 4.66 l 0 0 c -2.848 4.407 -8.572 5.941 -13.242 3.548 l 0 0 c -2.926 -1.499 -6.394 -1.499 -9.319 0 l 0 0 c -4.67 2.393 -10.394 0.859 -13.242 -3.548 l 0 0 c -1.784 -2.761 -4.788 -4.495 -8.071 -4.66 h 0 c -5.241 -0.263 -9.431 -4.453 -9.694 -9.694 l 0 0 c -0.165 -3.283 -1.899 -6.286 -4.66 -8.071 l 0 0 C 0.266 60.054 -1.267 54.33 1.125 49.66 l 0 0 c 1.499 -2.926 1.499 -6.394 0 -9.319 l 0 0 c -2.393 -4.67 -0.859 -10.394 3.548 -13.242 l 0 0 c 2.761 -1.784 4.495 -4.788 4.66 -8.071 l 0 0 c 0.263 -5.241 4.453 -9.431 9.694 -9.694 l 0 0 c 3.283 -0.165 6.286 -1.899 8.071 -4.66 l 0 0 c 2.848 -4.407 8.572 -5.941 13.242 -3.548 l 0 0 C 43.266 2.624 46.734 2.624 49.66 1.125 z" style="stroke: none; stroke-width: 1; stroke-dasharray: none; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; fill: rgb(0,131,249); fill-rule: nonzero; opacity: 1;" transform=" matrix(1 0 0 1 0 0) " stroke-linecap="round"/><polygon points="36.94,66.3 36.94,66.3 36.94,46.9 36.94,46.9 62.8,35.34 72.5,45.04 " style="stroke: none; stroke-width: 1; stroke-dasharray: none; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; fill: rgb(0,119,227); fill-rule: nonzero; opacity: 1;" transform="  matrix(1 0 0 1 0 0) "/><polygon points="36.94,66.3 17.5,46.87 27.2,37.16 36.94,46.9 60.11,23.7 69.81,33.39 " style="stroke: none; stroke-width: 1; stroke-dasharray: none; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; fill: rgb(255,255,255); fill-rule: nonzero; opacity: 1;" transform="  matrix(1 0 0 1 0 0) "/></g></svg></span>`;
-            }
+            if (acc && acc.isVerified) return `<span class="verified-badge" title="حساب موثق">${badgeSvg}</span>`;
             return '';
-        }
+        };
 
         window.getSmallVerifiedBadgeHtml = function(accOrId) {
             let acc = null;
             if (typeof accOrId === 'object' && accOrId !== null) acc = accOrId;
             else if (typeof accOrId === 'number' || typeof accOrId === 'string') acc = window.accounts.find(a => a.id == accOrId);
-            if (acc && acc.isVerified) {
-                return `<span class="verified-badge-small" title="حساب موثق"><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="256" height="256" viewBox="0 0 256 256" xml:space="preserve"><g style="stroke: none; stroke-width: 0; stroke-dasharray: none; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; fill: none; fill-rule: nonzero; opacity: 1;" transform="translate(1.4065934065934016 1.4065934065934016) scale(2.81 2.81)"><path d="M 49.66 1.125 L 49.66 1.125 c 4.67 -2.393 10.394 -0.859 13.243 3.548 l 0 0 c 1.784 2.761 4.788 4.495 8.071 4.66 l 0 0 c 5.241 0.263 9.431 4.453 9.694 9.694 v 0 c 0.165 3.283 1.899 6.286 4.66 8.071 l 0 0 c 4.407 2.848 5.941 8.572 3.548 13.242 l 0 0 c -1.499 2.926 -1.499 6.394 0 9.319 l 0 0 c 2.393 4.67 0.859 10.394 -3.548 13.242 l 0 0 c -2.761 1.784 -4.495 4.788 -4.66 8.071 v 0 c -0.263 5.241 -4.453 9.431 -9.694 9.694 h 0 c -3.283 0.165 -6.286 1.899 -8.071 4.66 l 0 0 c -2.848 4.407 -8.572 5.941 -13.242 3.548 l 0 0 c -2.926 -1.499 -6.394 -1.499 -9.319 0 l 0 0 c -4.67 2.393 -10.394 0.859 -13.242 -3.548 l 0 0 c -1.784 -2.761 -4.788 -4.495 -8.071 -4.66 h 0 c -5.241 -0.263 -9.431 -4.453 -9.694 -9.694 l 0 0 c -0.165 -3.283 -1.899 -6.286 -4.66 -8.071 l 0 0 C 0.266 60.054 -1.267 54.33 1.125 49.66 l 0 0 c 1.499 -2.926 1.499 -6.394 0 -9.319 l 0 0 c -2.393 -4.67 -0.859 -10.394 3.548 -13.242 l 0 0 c 2.761 -1.784 4.495 -4.788 4.66 -8.071 l 0 0 c 0.263 -5.241 4.453 -9.431 9.694 -9.694 l 0 0 c 3.283 -0.165 6.286 -1.899 8.071 -4.66 l 0 0 c 2.848 -4.407 8.572 -5.941 13.242 -3.548 l 0 0 C 43.266 2.624 46.734 2.624 49.66 1.125 z" style="stroke: none; stroke-width: 1; stroke-dasharray: none; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; fill: rgb(0,131,249); fill-rule: nonzero; opacity: 1;" transform=" matrix(1 0 0 1 0 0) " stroke-linecap="round"/><polygon points="36.94,66.3 36.94,66.3 36.94,46.9 36.94,46.9 62.8,35.34 72.5,45.04 " style="stroke: none; stroke-width: 1; stroke-dasharray: none; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; fill: rgb(0,119,227); fill-rule: nonzero; opacity: 1;" transform="  matrix(1 0 0 1 0 0) "/><polygon points="36.94,66.3 17.5,46.87 27.2,37.16 36.94,46.9 60.11,23.7 69.81,33.39 " style="stroke: none; stroke-width: 1; stroke-dasharray: none; stroke-linecap: butt; stroke-linejoin: miter; stroke-miterlimit: 10; fill: rgb(255,255,255); fill-rule: nonzero; opacity: 1;" transform="  matrix(1 0 0 1 0 0) "/></g></svg></span>`;
-            }
+            if (acc && acc.isVerified) return `<span class="verified-badge-small" title="حساب موثق">${badgeSvg}</span>`;
             return '';
-        }
+        };
 
         window.updateMainProfileVerificationDisplay = function() {
             let mainAcc = window.accounts.find(a => a.isMain);
@@ -563,7 +639,7 @@
                 document.getElementById('mainProfileBadgeContainer').innerHTML = badgeHtml;
                 updateAvatarDisplay('avatarImg', 'avatarPlaceholderIcon', mainAcc.avatar);
             }
-        }
+        };
 
         window.updateMainProfileNameDisplay = function() {
             let mainAcc = window.accounts.find(a => a.isMain);
@@ -575,7 +651,7 @@
                 updateAvatarDisplay('storyHeaderAvatar', 'storyHeaderAvatarIcon', mainAcc.avatar);
                 renderFeed();
             }
-        }
+        };
 
         window.handleBioClick = function() {
             if (!window.isAdmin) return;
@@ -585,10 +661,10 @@
             if (newBio !== null) {
                 window.bioText = newBio.trim().replace(/\n/g, "<br>");
                 bioEl.innerHTML = window.bioText;
-                saveDataCloud();
-                alert("تم تحديث الوصف في السحابة بنجاح.");
+                saveProfileCloud();
+                alert("تم تحديث الوصف بنجاح على السحابة.");
             }
-        }
+        };
 
         window.handleAvatarFileSelect = async function(e) {
             const file = e.target.files[0];
@@ -598,16 +674,16 @@
                     let mainAcc = window.accounts.find(a => a.isMain);
                     if (mainAcc) {
                         mainAcc.avatar = compressedUrl;
-                        saveDataCloud();
+                        await saveProfileCloud();
                     }
                     updateAvatarDisplay('avatarImg', 'avatarPlaceholderIcon', compressedUrl);
                     renderFeed();
-                    alert("تم ضغط وتحديث صورة الصفحة في السحابة بنجاح!");
+                    alert("تم ضغط وتحديث صورة الصفحة وحفظها على السحابة!");
                 } catch(err) {
                     alert("حدث خطأ أثناء تحميل وضغط الصورة.");
                 }
             }
-        }
+        };
 
         window.targetAccountIdForAvatar = null;
         window.handleAccountAvatarFileSelect = async function(e) {
@@ -619,16 +695,16 @@
                     if (acc) {
                         acc.avatar = compressedUrl;
                         if (acc.isMain) updateAvatarDisplay('avatarImg', 'avatarPlaceholderIcon', compressedUrl);
-                        saveDataCloud();
+                        await saveProfileCloud();
                     }
                     renderFeed();
-                    alert("تم ضغط وتحديث صورة الحساب في السحابة بنجاح!");
+                    alert("تم ضغط وتحديث صورة الحساب بنجاح على السحابة!");
                     window.targetAccountIdForAvatar = null;
                 } catch(err) {
                     alert("حدث خطأ أثناء تحميل وضغط الصورة.");
                 }
             }
-        }
+        };
 
         window.handleAccountClick = function(accountId) {
             let acc = window.accounts.find(a => a.id === accountId);
@@ -642,14 +718,14 @@
                     let newName = prompt("أدخل الاسم الجديد:", acc.name);
                     if (newName !== null && newName.trim() !== "") {
                         acc.name = newName.trim();
-                        saveDataCloud();
+                        saveProfileCloud();
                         if (acc.isMain) updateMainProfileNameDisplay();
                         renderFeed();
-                        alert("تم تحديث الاسم في السحابة بنجاح.");
+                        alert("تم تحديث الاسم بنجاح على السحابة.");
                     }
                 }
             }
-        }
+        };
 
         window.commentTempFile = { url: "", type: "none" };
         window.handleCommentFileSelect = async function(e) {
@@ -664,7 +740,7 @@
                     alert("حدث خطأ أثناء رفع الملف.");
                 }
             }
-        }
+        };
 
         window.handleStoryFileSelect = async function(e) {
             const file = e.target.files[0];
@@ -674,13 +750,13 @@
                     let type = file.type.startsWith('video') ? 'video' : 'image';
                     window.activeStory = { mediaUrl: base64Url, mediaType: type, time: Date.now(), viewers: [] };
                     updateStoryUI();
-                    saveDataCloud();
-                    alert("تم نشر القصة في السحابة بنجاح!");
+                    await saveProfileCloud();
+                    alert("تم نشر القصة بنجاح على السحابة!");
                 } catch(err) {
                     alert("حدث خطأ أثناء رفع القصة.");
                 }
             }
-        }
+        };
 
         window.handleAvatarClick = function() {
             let mainAcc = window.accounts.find(a => a.isMain);
@@ -703,16 +779,16 @@
             } else {
                 if (hasStoryActive) handleAvatarClickStory();
             }
-        }
+        };
 
         window.removeActiveStory = function() {
             if (confirm("هل أنت متأكد من إزالة القصة الحالية؟")) {
                 window.activeStory = { mediaUrl: "", mediaType: "", time: Date.now(), viewers: [] };
                 updateStoryUI();
-                saveDataCloud();
-                alert("تمت إزالة القصة من السحابة بنجاح.");
+                saveProfileCloud();
+                alert("تمت إزالة القصة بنجاح من السحابة.");
             }
-        }
+        };
 
         window.handleAvatarClickStory = function() {
             if (window.activeStory && window.activeStory.mediaUrl && window.activeStory.mediaUrl.trim() !== "") {
@@ -720,7 +796,7 @@
                 let existingViewer = window.activeStory.viewers.find(v => v.deviceId === window.currentDeviceId);
                 if (!existingViewer) {
                     window.activeStory.viewers.push({ deviceId: window.currentDeviceId, name: window.isAdmin ? "الأدمن (أنت)" : "زائر (" + window.currentDeviceId.substring(0, 8) + ")", time: Date.now(), avatar: "" });
-                    saveDataCloud();
+                    saveProfileCloud();
                 }
                 let imgEl = document.getElementById('storyMediaImg');
                 let vidEl = document.getElementById('storyMediaVid');
@@ -737,15 +813,15 @@
                 document.getElementById('storyViewCount').innerText = window.activeStory.viewers.length;
                 if (window.isAdmin) document.getElementById('storyAdminFooter').style.display = 'flex';
                 else document.getElementById('storyAdminFooter').style.display = 'none';
-                safePushState({ modal: 'storyViewerModal' });
+                window.history.pushState({ modal: 'storyViewerModal' }, '');
                 document.getElementById('storyViewerModal').style.display = 'flex';
             }
-        }
+        };
 
         window.closeStory = function() {
             let el = document.getElementById('storyViewerModal');
             if (el && el.style.display === 'flex') window.history.back();
-        }
+        };
 
         window.openStoryViewers = function() {
             document.getElementById('viewersModalTitle').innerText = "سجل مشاهدات القصة";
@@ -762,16 +838,16 @@
                             </div>
                             <div>
                                 <div style="font-size: 14px; font-weight: 700;">${v.name}</div>
-                                <div style="font-size: 11px; color: #65676b;">معرف الجلسة: ${v.deviceId}</div>
+                                <div style="font-size: 11px; color: #65676b;">معرف الجهاز: ${v.deviceId}</div>
                             </div>
                         </div>
                         <span style="font-size: 12px; color: #0084ff; font-weight: 600;">${getTimeAgo(v.time)}</span>
                     </div>
                 `).join('');
             }
-            safePushState({ modal: 'viewersModal' });
+            window.history.pushState({ modal: 'viewersModal' }, '');
             document.getElementById('viewersModal').style.display = 'flex';
-        }
+        };
 
         window.openVideoViewersList = function() {
             if (!window.isAdmin) return;
@@ -791,21 +867,21 @@
                             </div>
                             <div>
                                 <div style="font-size: 14px; font-weight: 700;">${v.name}</div>
-                                <div style="font-size: 11px; color: #65676b;">معرف الجلسة: ${v.deviceId}</div>
+                                <div style="font-size: 11px; color: #65676b;">معرف الجهاز: ${v.deviceId}</div>
                             </div>
                         </div>
                         <span style="font-size: 12px; color: #0084ff; font-weight: 600;">${getTimeAgo(v.time)}</span>
                     </div>
                 `).join('');
             }
-            safePushState({ modal: 'viewersModal' });
+            window.history.pushState({ modal: 'viewersModal' }, '');
             document.getElementById('viewersModal').style.display = 'flex';
-        }
+        };
 
         window.closeViewersModal = function() {
             let el = document.getElementById('viewersModal');
             if (el && el.style.display === 'flex') window.history.back();
-        }
+        };
 
         window.goBack = function() {
             let modals = ['createPostScreen', 'imageViewerModal', 'viewersModal', 'storyViewerModal', 'commentsModal', 'videoViewerModal'];
@@ -814,7 +890,7 @@
                 return el && el.style.display === 'flex';
             });
             if (openModalId) window.history.back();
-        }
+        };
 
         window.addEventListener('popstate', function () {
             let modals = [
@@ -844,18 +920,18 @@
             if (!text) return '';
             const urlRegex = /(https?:\/\/[^\s]+)/g;
             return text.replace(urlRegex, '<a href="$1" target="_blank" style="color:#0084ff; text-decoration:none; font-weight:600;" onclick="event.stopPropagation()">$1</a>');
-        }
+        };
 
         window.openImageViewer = function(url) {
             document.getElementById('fullImageView').src = url;
-            safePushState({ modal: 'imageViewerModal' });
+            window.history.pushState({ modal: 'imageViewerModal' }, '');
             document.getElementById('imageViewerModal').style.display = 'flex';
-        }
+        };
 
         window.closeImageViewer = function() {
             let el = document.getElementById('imageViewerModal');
             if (el && el.style.display === 'flex') window.history.back();
-        }
+        };
 
         window.openVideoViewer = function(url, authorId, reactions, commentsCount, postId, reactionType) {
             window.currentVideoPostId = String(postId);
@@ -865,7 +941,7 @@
                 let existingViewer = post.viewers.find(v => v.deviceId === window.currentDeviceId);
                 if (!existingViewer) {
                     post.viewers.push({ deviceId: window.currentDeviceId, name: window.isAdmin ? "الأدمن (أنت)" : "زائر (" + window.currentDeviceId.substring(0, 8) + ")", time: Date.now(), avatar: "" });
-                    saveDataCloud();
+                    savePostsCloud();
                 }
             }
             let author = window.accounts.find(a => a.id === authorId) || window.accounts[0];
@@ -893,66 +969,32 @@
             document.getElementById('videoViewerReactionsCount').innerText = reactionsCountVal;
             let safeCommentsCount = commentsCount && commentsCount !== "undefined" ? commentsCount : "٨ تعليقات";
             document.getElementById('videoViewerStats').innerText = safeCommentsCount + " · " + currentViewsCount + " مشاهدة";
-            safePushState({ modal: 'videoViewerModal' });
+            window.history.pushState({ modal: 'videoViewerModal' }, '');
             document.getElementById('videoViewerModal').style.display = 'flex';
-        }
+        };
 
         window.closeVideoViewer = function() {
             let el = document.getElementById('videoViewerModal');
             if (el && el.style.display === 'flex') window.history.back();
-        }
+        };
 
         window.openCommentsFromVideo = function() {
             closeVideoViewer();
             if (window.currentVideoPostId !== null) openComments(window.currentVideoPostId);
-        }
+        };
 
         window.loginAdmin = function() {
             let pass = prompt("أدخل كلمة مرور الأدمن:");
-            if (pass === null) return;
-
-            let activeCloudPass = (window.cloudAdminPassword || "").trim();
-            let isAuthenticated = false;
-
-            if (activeCloudPass !== "") {
-                isAuthenticated = (pass === activeCloudPass);
-            } else {
-                isAuthenticated = DEFAULT_PASSWORDS.includes(pass);
-            }
-
-            if (isAuthenticated) {
+            if (pass === "@odayoday@" || pass === "12345") {
                 window.isAdmin = true;
                 document.getElementById('adminControls').style.display = 'flex';
                 document.getElementById('settingsGearBtn').style.display = 'block';
                 renderFeed();
                 alert("مرحباً بك يا أدمن، تم تفعيل كامل الصلاحيات.");
-            } else {
+            } else if (pass !== null) {
                 alert("كلمة المرور غير صحيحة!");
             }
-        }
-
-        window.changeAdminPassword = function() {
-            if (!window.isAdmin) {
-                alert("يجب تسجيل دخول الأدمن أولاً!");
-                return;
-            }
-            let newPass = prompt("أدخل كلمة السر الجديدة للأدمن (سيتم حفظها في السحابة):");
-            if (newPass === null) return;
-            newPass = newPass.trim();
-            if (newPass.length < 4) {
-                alert("يرجى إدخال كلمة سر لا تقل عن 4 أحرف أو رموز.");
-                return;
-            }
-            let confirmPass = prompt("أعد كتابة كلمة السر الجديدة للتأكيد:");
-            if (confirmPass !== newPass) {
-                alert("كلمتا السر غير متطابقتين! لم يتم الحفظ.");
-                return;
-            }
-
-            window.cloudAdminPassword = newPass;
-            saveDataCloud();
-            alert("تم تغيير كلمة السر وحفظها في السحابة بنجاح.");
-        }
+        };
 
         window.manageAccounts = function() {
             let listStr = window.accounts.map((acc, index) => `${index + 1}. ${acc.name} ${acc.isVerified ? '✓(موثق)' : ''}`).join('\n');
@@ -963,8 +1005,8 @@
                     let newId = Date.now();
                     let verifiedConfirm = confirm("هل تريد توثيق هذا الحساب بعلامة التوثيق الزرقاء؟");
                     window.accounts.push({ id: newId, name: name.trim(), avatar: "", isMain: false, isVerified: verifiedConfirm });
-                    saveDataCloud();
-                    alert("تم إضافة الحساب في السحابة بنجاح.");
+                    saveProfileCloud();
+                    alert("تم إضافة الحساب بنجاح على السحابة.");
                 }
             } else if (choice === "2") {
                 let accNum = prompt(`اختر رقم الحساب لتعديل اسمه:\n` + window.accounts.map((acc, i) => `${i + 1}: ${acc.name}`).join('\n'));
@@ -973,10 +1015,10 @@
                     let newName = prompt(`أدخل الاسم الجديد لـ (${window.accounts[idx].name}):`, window.accounts[idx].name);
                     if (newName !== null && newName.trim() !== "") {
                         window.accounts[idx].name = newName.trim();
-                        saveDataCloud();
+                        saveProfileCloud();
                         if (window.accounts[idx].isMain) updateMainProfileNameDisplay();
                         renderFeed();
-                        alert("تم تغيير اسم الحساب في السحابة بنجاح!");
+                        alert("تم تغيير اسم الحساب بنجاح على السحابة!");
                     }
                 }
             } else if (choice === "3") {
@@ -991,13 +1033,13 @@
                 let idx = parseInt(accNum) - 1;
                 if (!isNaN(idx) && window.accounts[idx]) {
                     window.accounts[idx].isVerified = !window.accounts[idx].isVerified;
-                    saveDataCloud();
+                    saveProfileCloud();
                     updateMainProfileVerificationDisplay();
                     renderFeed();
-                    alert("تم تغيير حالة التوثيق في السحابة بنجاح.");
+                    alert("تم تغيير حالة التوثيق بنجاح على السحابة.");
                 }
             }
-        }
+        };
 
         window.handleCoverClick = function() {
             if (!window.isAdmin) return;
@@ -1006,42 +1048,38 @@
             else if (choice === "2") {
                 window.coverImgUrl = "";
                 updateCoverDisplay();
-                saveDataCloud();
-                alert("تمت إزالة الغلاف من السحابة بنجاح!");
+                saveProfileCloud();
+                alert("تمت إزالة الغلاف بنجاح على السحابة!");
             }
-        }
+        };
 
         window.handleCoverFileSelect = async function(e) {
             const file = e.target.files[0];
             if (file) {
                 try {
-                    window.coverImgUrl = await compressImage(file, 800, 400, 0.7);
+                    window.coverImgUrl = await compressImage(file, 900, 450, 0.75);
                     updateCoverDisplay();
-                    saveDataCloud();
-                    alert("تم تحديث غلاف الصفحة في السحابة بنجاح!");
+                    await saveProfileCloud();
+                    alert("تم تحديث غلاف الصفحة بنجاح على السحابة!");
                 } catch(err) {
                     alert("حدث خطأ أثناء رفع صورة الغلاف.");
                 }
             }
-        }
+        };
 
         window.openProfileSettings = function() {
             if (!window.isAdmin) return;
             manageAccounts();
-        }
+        };
 
         window.deletePost = function(id) {
             if(confirm("هل أنت متأكد من حذف هذا المنشور؟")) {
-                const targetId = String(id);
-                window.posts = window.posts.filter(p => String(p.id) !== targetId);
-                if (!window.deletedPostIds.includes(targetId)) {
-                    window.deletedPostIds.push(targetId);
-                }
-                saveDataCloud();
+                window.posts = window.posts.filter(p => String(p.id) !== String(id));
+                savePostsCloud();
                 renderFeed();
-                alert("تم حذف المنشور من السحابة بنجاح.");
+                alert("تم حذف المنشور بنجاح من السحابة.");
             }
-        }
+        };
 
         window.movePost = function(index, direction) {
             let newIndex = index + direction;
@@ -1049,9 +1087,9 @@
             let temp = window.posts[index];
             window.posts[index] = window.posts[newIndex];
             window.posts[newIndex] = temp;
-            saveDataCloud();
+            savePostsCloud();
             renderFeed();
-        }
+        };
 
         window.editComment = function(postId, commentIndex) {
             if (!window.isAdmin) return;
@@ -1062,7 +1100,7 @@
                     let newText = prompt("تعديل نص التعليق:", post.comments[commentIndex].text);
                     if (newText !== null) {
                         post.comments[commentIndex].text = newText.trim();
-                        saveDataCloud();
+                        savePostsCloud();
                         openComments(postId);
                         renderFeed();
                     }
@@ -1070,13 +1108,13 @@
                     let customVal = prompt("أدخل نص الوقت المخصص:", "منذ دقيقة");
                     if (customVal !== null) {
                         post.comments[commentIndex].time = customVal.trim();
-                        saveDataCloud();
+                        savePostsCloud();
                         openComments(postId);
-                        alert("تم تحديث الوقت في السحابة بنجاح.");
+                        alert("تم تحديث الوقت بنجاح.");
                     }
                 }
             }
-        }
+        };
 
         window.editReply = function(postId, commentIndex, replyIndex) {
             if (!window.isAdmin) return;
@@ -1087,7 +1125,7 @@
                     let newText = prompt("تعديل نص الرد:", post.comments[commentIndex].replies[replyIndex].text);
                     if (newText !== null) {
                         post.comments[commentIndex].replies[replyIndex].text = newText.trim();
-                        saveDataCloud();
+                        savePostsCloud();
                         openComments(postId);
                         renderFeed();
                     }
@@ -1095,13 +1133,13 @@
                     let customVal = prompt("أدخل نص الوقت المخصص للرد:", "منذ دقيقة");
                     if (customVal !== null) {
                         post.comments[commentIndex].replies[replyIndex].time = customVal.trim();
-                        saveDataCloud();
+                        savePostsCloud();
                         openComments(postId);
-                        alert("تم تحديث الوقت في السحابة بنجاح.");
+                        alert("تم تحديث الوقت بنجاح.");
                     }
                 }
             }
-        }
+        };
 
         window.deleteComment = function(postId, commentIndex) {
             if (confirm("هل أنت متأكد من حذف هذا التعليق؟")) {
@@ -1109,12 +1147,12 @@
                 if (post) {
                     post.comments.splice(commentIndex, 1);
                     updateCommentsCount(post);
-                    saveDataCloud();
+                    savePostsCloud();
                     openComments(postId);
                     renderFeed();
                 }
             }
-        }
+        };
 
         window.deleteReply = function(postId, commentIndex, replyIndex) {
             if (confirm("هل أنت متأكد من حذف هذا الرد؟")) {
@@ -1122,18 +1160,18 @@
                 if (post && post.comments[commentIndex] && post.comments[commentIndex].replies) {
                     post.comments[commentIndex].replies.splice(replyIndex, 1);
                     updateCommentsCount(post);
-                    saveDataCloud();
+                    savePostsCloud();
                     openComments(postId);
                     renderFeed();
                 }
             }
-        }
+        };
 
         window.toggleReplies = function(postId, commentIndex) {
             let key = `${postId}_${commentIndex}`;
             window.visibleRepliesMap[key] = !window.visibleRepliesMap[key];
             openComments(postId);
-        }
+        };
 
         window.reactToComment = function(postId, commentIndex) {
             if (!window.isAdmin) return;
@@ -1143,10 +1181,10 @@
             let reactionMap = { "1": "👍 إعجاب", "2": "❤️ قلب", "3": "😍 أحببته", "4": "😢 أحزنني", "5": "😮 واو", "6": "" };
             if (reactionMap[choice] !== undefined) {
                 post.comments[commentIndex].reaction = reactionMap[choice];
-                saveDataCloud();
+                savePostsCloud();
                 openComments(postId);
             }
-        }
+        };
 
         window.reactToReply = function(postId, commentIndex, replyIndex) {
             if (!window.isAdmin) return;
@@ -1156,21 +1194,21 @@
             let reactionMap = { "1": "👍 إعجاب", "2": "❤️ قلب", "3": "😍 أحببته", "4": "😢 أحزنني", "5": "😮 واو", "6": "" };
             if (reactionMap[choice] !== undefined) {
                 post.comments[commentIndex].replies[replyIndex].reaction = reactionMap[choice];
-                saveDataCloud();
+                savePostsCloud();
                 openComments(postId);
             }
-        }
+        };
 
         window.startReply = function(postId, commentIndex) {
             if (!window.isAdmin) return;
             window.currentReplyCommentIndex = commentIndex;
             openComments(postId);
-        }
+        };
 
         window.cancelReply = function() {
             window.currentReplyCommentIndex = null;
             openComments(window.currentPostIdForComment);
-        }
+        };
 
         window.updateCommentsCount = function(post) {
             let total = post.comments.length;
@@ -1178,7 +1216,7 @@
                 if (c.replies) total += c.replies.length;
             });
             post.commentsCount = total + " تعليقات";
-        }
+        };
 
         window.renderMediaFiles = function(mediaFiles, postId) {
             if (!mediaFiles || mediaFiles.length === 0) return '';
@@ -1192,7 +1230,7 @@
                 if (m.type === 'video') {
                     return `
                         <div style="position:relative; width:100%; background:#000; cursor:pointer;" onclick="openVideoViewer('${m.url}', ${authorId}, '${reactions}', '${commentsCount}', '${postId}', '${reactionType}')">
-                            <video src="${m.url}" preload="none" controlslist="nodownload noplaybackrate" disablepictureinpicture oncontextmenu="return false;" style="width:100%; max-height:550px; object-fit:contain; display:block; pointer-events:none; background:#000;"></video>
+                            <video src="${m.url}" controlslist="nodownload noplaybackrate" disablepictureinpicture oncontextmenu="return false;" style="width:100%; max-height:550px; object-fit:contain; display:block; pointer-events:none; background:#000;"></video>
                             <div style="position:absolute; top:50%; left:50%; transform:translate(-50%, -50%); background:rgba(0,0,0,0.6); width:60px; height:60px; border-radius:50%; display:flex; align-items:center; justify-content:center; color:#fff; font-size:24px;">
                                 <i class="fa-solid fa-play" style="margin-left:3px;"></i>
                             </div>
@@ -1201,7 +1239,7 @@
                 } else {
                     return `
                         <div style="width:100%; background:#f9f9f9; display:flex; justify-content:center; align-items:center; overflow:hidden; cursor:pointer;" onclick="openImageViewer('${m.url}')">
-                            <img src="${m.url}" loading="lazy" decoding="async" style="width:100%; max-height:600px; object-fit:contain; display:block;" title="انقر لعرض الصورة بكامل دقتها">
+                            <img src="${m.url}" style="width:100%; max-height:600px; object-fit:contain; display:block;" title="انقر لعرض الصورة بكامل دقتها">
                         </div>
                     `;
                 }
@@ -1228,7 +1266,7 @@
                 if (m.type === 'video') {
                     return `
                         <div style="${itemStyle}" onclick="openVideoViewer('${m.url}', ${authorId}, '${reactions}', '${commentsCount}', '${postId}', '${reactionType}')">
-                            <video src="${m.url}" preload="none" controlslist="nodownload noplaybackrate" disablepictureinpicture oncontextmenu="return false;" style="width: 100%; height: 100%; object-fit: cover; display: block; pointer-events:none;"></video>
+                            <video src="${m.url}" controlslist="nodownload noplaybackrate" disablepictureinpicture oncontextmenu="return false;" style="width: 100%; height: 100%; object-fit: cover; display: block; pointer-events:none;"></video>
                             <div style="position:absolute; top:50%; left:50%; transform:translate(-50%, -50%); background:rgba(0,0,0,0.6); width:40px; height:40px; border-radius:50%; display:flex; align-items:center; justify-content:center; color:#fff; font-size:16px;">
                                 <i class="fa-solid fa-play" style="margin-left:2px;"></i>
                             </div>
@@ -1238,19 +1276,19 @@
                 } else {
                     return `
                         <div style="${itemStyle}" onclick="openImageViewer('${m.url}')">
-                            <img src="${m.url}" loading="lazy" decoding="async" style="width: 100%; height: 100%; object-fit: contain; display: block; background: #000;">
+                            <img src="${m.url}" style="width: 100%; height: 100%; object-fit: contain; display: block; background: #000;">
                             ${extraOverlay}
                         </div>
                     `;
                 }
             }).join('');
             return `<div style="${gridStyle}">${itemsHtml}</div>`;
-        }
+        };
 
         window.renderFeed = function() {
             let feed = document.getElementById('postsFeed');
             if (!window.posts || window.posts.length === 0) {
-                feed.innerHTML = `<div style="text-align: center; padding: 30px; color: #65676b; font-weight: 600;">جاري تحميل المنشورات انتظر قليلآ .</div>`;
+                feed.innerHTML = `<div style="text-align: center; padding: 30px; color: #65676b; font-weight: 600;">لا توجد منشورات حالياً.</div>`;
                 return;
             }
             let filteredPosts = window.posts.filter(p => {
@@ -1258,7 +1296,7 @@
                 return true;
             });
             if (filteredPosts.length === 0) {
-                feed.innerHTML = `<div style="text-align: center; padding: 30px; color: #65676b; font-weight: 600;">جاري تحميل المنشورات انتظر قليلآ.</div>`;
+                feed.innerHTML = `<div style="text-align: center; padding: 30px; color: #65676b; font-weight: 600;">لا توجد منشورات حالياً.</div>`;
                 return;
             }
             feed.innerHTML = filteredPosts.map((p, index) => {
@@ -1315,7 +1353,7 @@
                     </div>
                 `;
             }).join('');
-        }
+        };
 
         window.openPostModal = function(postId = null) {
             if (!window.isAdmin) {
@@ -1380,16 +1418,16 @@
             
             let screen = document.getElementById('createPostScreen');
             if (screen.style.display !== 'flex') {
-                safePushState({ modal: 'createPostScreen' });
+                window.history.pushState({ modal: 'createPostScreen' }, '');
                 screen.style.display = 'flex';
             }
-        }
+        };
 
         window.clearPostMedia = function() {
             window.tempFiles = [];
             document.getElementById('filePreview').innerText = "تمت إزالة الصور/الملفات المرفقة. سيبقى النص فقط عند الحفظ.";
             document.getElementById('clearPostMediaBtn').style.display = 'none';
-        }
+        };
 
         window.updateModalAuthorPreview = function() {
             let authorSelect = document.getElementById('postAuthorSelect');
@@ -1398,12 +1436,12 @@
                 updateAvatarDisplay('modalUserAvatar', 'modalUserAvatarIcon', selectedAcc.avatar);
                 document.getElementById('modalAuthorName').innerHTML = `${selectedAcc.name} ${getVerifiedBadgeHtml(selectedAcc)}`;
             }
-        }
+        };
 
         window.closePostModal = function() {
             let el = document.getElementById('createPostScreen');
             if (el && el.style.display === 'flex') window.history.back();
-        }
+        };
 
         window.tempFiles = [];
         window.handleFileSelect = async function(e) {
@@ -1417,7 +1455,7 @@
                 for (let i = 0; i < files.length; i++) {
                     let file = files[i];
                     try {
-                        let base64Url = file.type.startsWith('video') ? await compressVideo(file) : await compressImage(file, 720, 720, 0.68);
+                        let base64Url = file.type.startsWith('video') ? await compressVideo(file) : await compressImage(file, 900, 900, 0.75);
                         window.tempFiles.push({ url: base64Url, type: file.type.startsWith('video') ? 'video' : 'image' });
                     } catch(err) {
                         console.error(err);
@@ -1427,9 +1465,9 @@
                 document.getElementById('clearPostMediaBtn').style.display = 'block';
             }
             e.target.value = "";
-        }
+        };
 
-        window.publishPost = function() {
+        window.publishPost = async function() {
             let text = document.getElementById('postText').value;
             let reactions = document.getElementById('postReactionsInput').value;
             let reactionType = document.getElementById('postReactionTypeSelect').value;
@@ -1442,10 +1480,8 @@
                 return;
             }
             let finalReactionsVal = reactions && reactions.trim() !== "" ? reactions.trim() : "5";
-            let targetId;
             if (window.currentEditingPostId !== null) {
-                targetId = window.currentEditingPostId;
-                let post = window.posts.find(p => String(p.id) === targetId);
+                let post = window.posts.find(p => String(p.id) === String(window.currentEditingPostId));
                 if (post) {
                     post.text = text;
                     post.reactions = finalReactionsVal;
@@ -1454,13 +1490,12 @@
                     post.isLocked = isLocked;
                     post.authorId = authorId;
                     post.mediaFiles = [...window.tempFiles];
-                    post.updatedAt = Date.now();
                 }
-                alert("تم تحديث المنشور في السحابة بنجاح.");
+                await savePostsCloud();
+                alert("تم تحديث المنشور بنجاح على السحابة.");
             } else {
-                targetId = String(Date.now());
                 let newPost = {
-                    id: Number(targetId),
+                    id: Date.now(),
                     authorId: authorId,
                     text: text,
                     mediaFiles: [...window.tempFiles],
@@ -1470,20 +1505,18 @@
                     isLocked: isLocked,
                     commentsCount: "0 تعليقات",
                     viewers: [],
-                    comments: [],
-                    updatedAt: Date.now()
+                    comments: []
                 };
-                window.deletedPostIds = (window.deletedPostIds || []).filter(id => String(id) !== targetId);
                 window.posts.unshift(newPost);
-                alert("تم النشر في السحابة بنجاح!");
+                await savePostsCloud();
+                alert("تم النشر بنجاح على السحابة!");
             }
-            saveDataCloud();
             window.tempFiles = [];
             document.getElementById('filePreview').innerText = "";
             document.getElementById('clearPostMediaBtn').style.display = 'none';
             closePostModal();
             renderFeed();
-        }
+        };
 
         window.openComments = function(postId) {
             window.currentPostIdForComment = String(postId);
@@ -1521,7 +1554,7 @@
                                                 </span>
                                                 ${rep.badge ? `<span class="comment-badge">${rep.badge}</span>` : ''}
                                                 <div style="margin-top: 2px;">${linkify(rep.text)}</div>
-                                                ${rep.attachment ? (rep.attachmentType === 'video' ? `<video src="${rep.attachment}" preload="none" controls controlslist="nodownload noplaybackrate" disablepictureinpicture oncontextmenu="return false;" class="comment-attachment"></video>` : `<img src="${rep.attachment}" class="comment-attachment" onclick="openImageViewer('${rep.attachment}')">`) : ''}
+                                                ${rep.attachment ? (rep.attachmentType === 'video' ? `<video src="${rep.attachment}" controls controlslist="nodownload noplaybackrate" disablepictureinpicture oncontextmenu="return false;" class="comment-attachment"></video>` : `<img src="${rep.attachment}" class="comment-attachment" onclick="openImageViewer('${rep.attachment}')">`) : ''}
                                             </div>
                                             <div style="font-size: 11px; color: #65676b; margin-top: 3px; padding-right: 8px; display: flex; gap: 10px; align-items: center; font-weight: 600;">
                                                 <span>${getTimeAgo(rep.time)}</span>
@@ -1547,7 +1580,7 @@
                                     <span class="comment-author-name" onclick="handleAccountClick(${c.authorId || 1})">${c.authorName} ${getSmallVerifiedBadgeHtml(accObj)}</span>
                                     ${c.badge ? `<span class="comment-badge">${c.badge}</span>` : ''}
                                     <div style="margin-top:2px; word-break: break-word;">${linkify(c.text)}</div>
-                                    ${c.attachment ? (c.attachmentType === 'video' ? `<video src="${c.attachment}" preload="none" controls controlslist="nodownload noplaybackrate" disablepictureinpicture oncontextmenu="return false;" class="comment-attachment"></video>` : `<img src="${c.attachment}" class="comment-attachment" onclick="openImageViewer('${c.attachment}')">`) : ''}
+                                    ${c.attachment ? (c.attachmentType === 'video' ? `<video src="${c.attachment}" controls controlslist="nodownload noplaybackrate" disablepictureinpicture oncontextmenu="return false;" class="comment-attachment"></video>` : `<img src="${c.attachment}" class="comment-attachment" onclick="openImageViewer('${c.attachment}')">`) : ''}
                                 </div>
                                 <div class="comment-meta">
                                     <span>${getTimeAgo(c.time)}</span>
@@ -1598,17 +1631,17 @@
 
             let commentsModalEl = document.getElementById('commentsModal');
             if (commentsModalEl.style.display !== 'flex') {
-                safePushState({ modal: 'commentsModal' });
+                window.history.pushState({ modal: 'commentsModal' }, '');
                 commentsModalEl.style.display = 'flex';
             }
-        }
+        };
 
         window.closeCommentsModal = function() {
             let el = document.getElementById('commentsModal');
             if (el && el.style.display === 'flex') window.history.back();
-        }
+        };
 
-        window.submitNewComment = function(postId) {
+        window.submitNewComment = async function(postId) {
             if (!window.isAdmin) return;
             let inputEl = document.getElementById('commentTextInput');
             let text = inputEl.value.trim();
@@ -1641,219 +1674,14 @@
                 post.comments.push(commentObj);
             }
             updateCommentsCount(post);
-            post.updatedAt = Date.now();
-            saveDataCloud();
+            await savePostsCloud();
             window.commentTempFile = { url: "", type: "none" };
             inputEl.value = "";
             openComments(postId);
             renderFeed();
-        }
+        };
 
         initUI();
-    </script>
-
-    <!-- ربط Firebase Firestore + Analytics (تخزين سحابي فقط) -->
-    <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-        import { getAnalytics, isSupported } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-analytics.js";
-        import {
-            getFirestore,
-            doc,
-            setDoc,
-            onSnapshot
-        } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-
-        const firebaseConfig = {
-            apiKey: "AIzaSyAlth4jJn0WWgooNo3PnGiz-UP28ToIEQA",
-            authDomain: "hadeel-bce4e.firebaseapp.com",
-            projectId: "hadeel-bce4e",
-            storageBucket: "hadeel-bce4e.firebasestorage.app",
-            messagingSenderId: "503328097170",
-            appId: "1:503328097170:web:467d528092ca9c5461b74b",
-            measurementId: "G-362QM77CK2"
-        };
-
-        const app = initializeApp(firebaseConfig);
-        isSupported().then((ok) => {
-            if (ok) {
-                try { getAnalytics(app); } catch (e) {}
-            }
-        }).catch(() => {});
-
-        const db = getFirestore(app);
-        const profileRef = doc(db, "sites", "hadeel_profile");
-        const postsRef = doc(db, "sites", "hadeel_posts_doc");
-
-        const MAX_DOC_BYTES = 900000;
-        let isApplyingRemote = false;
-
-        function estimateBytes(obj) {
-            try {
-                return new TextEncoder().encode(JSON.stringify(obj)).length;
-            } catch (e) {
-                return JSON.stringify(obj).length;
-            }
-        }
-
-        function sanitizePostsForCloud(postsList) {
-            return (postsList || []).map((p) => {
-                const clone = { ...p };
-                if (Array.isArray(clone.mediaFiles)) {
-                    clone.mediaFiles = clone.mediaFiles.map((m) => {
-                        if (m && m.type === "video" && typeof m.url === "string" && m.url.startsWith("data:")) {
-                            return { ...m, url: "" };
-                        }
-                        return m;
-                    });
-                }
-                return clone;
-            });
-        }
-
-        window.syncToFirebaseCloud = async function() {
-            if (isApplyingRemote) return;
-            try {
-                const profilePayload = {
-                    accounts: window.accounts || [],
-                    coverImgUrl: window.coverImgUrl || "",
-                    bioText: window.bioText || "",
-                    activeStory: (window.activeStory && window.activeStory.mediaType === "video")
-                        ? { ...window.activeStory, mediaUrl: "" }
-                        : (window.activeStory || {}),
-                    deletedPostIds: (window.deletedPostIds || []).slice(-100),
-                    adminPassword: window.cloudAdminPassword || "",
-                    updatedAt: window.lastUpdatedAt || Date.now()
-                };
-
-                if (estimateBytes(profilePayload) <= MAX_DOC_BYTES) {
-                    await setDoc(profileRef, profilePayload, { merge: true });
-                } else {
-                    alert("حجم بيانات الملف الشخصي تجاوز حد Firestore.");
-                }
-
-                let cloudPosts = sanitizePostsForCloud(window.posts || []);
-                let postsPayload = {
-                    posts: cloudPosts,
-                    deletedPostIds: (window.deletedPostIds || []).slice(-100),
-                    updatedAt: window.lastUpdatedAt || Date.now()
-                };
-
-                while (cloudPosts.length > 0 && estimateBytes(postsPayload) > MAX_DOC_BYTES) {
-                    cloudPosts = cloudPosts.slice(0, -1);
-                    postsPayload.posts = cloudPosts;
-                }
-
-                await setDoc(postsRef, postsPayload, { merge: true });
-            } catch (err) {
-                console.warn("تعذر المزامنة السحابية الآن:", err);
-            }
-        };
-
-        function mergePostsSafely(localPosts, remotePosts, deletedIds) {
-            const deletedSet = new Set((deletedIds || []).map(String));
-            const map = new Map();
-
-            (remotePosts || []).forEach((rp) => {
-                if (!rp || deletedSet.has(String(rp.id))) return;
-                map.set(String(rp.id), rp);
-            });
-
-            (localPosts || []).forEach((lp) => {
-                if (!lp || deletedSet.has(String(lp.id))) return;
-                const key = String(lp.id);
-                const existing = map.get(key);
-                if (!existing) {
-                    map.set(key, lp);
-                } else {
-                    const localMedia = lp.mediaFiles || [];
-                    const remoteMedia = existing.mediaFiles || [];
-                    const mergedMedia = localMedia.map((lm, i) => {
-                        if (lm && lm.url && lm.url.startsWith("data:")) return lm;
-                        return remoteMedia[i] || lm;
-                    });
-                    const lTime = Number(lp.updatedAt || lp.id || 0);
-                    const rTime = Number(existing.updatedAt || existing.id || 0);
-                    const base = lTime >= rTime ? { ...existing, ...lp } : { ...lp, ...existing };
-                    if (mergedMedia.length > 0) base.mediaFiles = mergedMedia;
-                    map.set(key, base);
-                }
-            });
-
-            return Array.from(map.values()).sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
-        }
-
-        onSnapshot(profileRef, (snap) => {
-            if (!snap.exists()) {
-                if (window.pendingCloudSave) {
-                    window.pendingCloudSave = false;
-                    window.syncToFirebaseCloud();
-                }
-                return;
-            }
-            const data = snap.data() || {};
-            const remoteUpdated = Number(data.updatedAt || 0);
-            const localUpdated = Number(window.lastUpdatedAt || 0);
-
-            if (Array.isArray(data.deletedPostIds)) {
-                window.deletedPostIds = Array.from(new Set([...(window.deletedPostIds || []), ...data.deletedPostIds.map(String)]));
-            }
-
-            if (typeof data.adminPassword === "string" && data.adminPassword.trim() !== "") {
-                window.cloudAdminPassword = data.adminPassword.trim();
-            }
-
-            if (remoteUpdated >= localUpdated) {
-                isApplyingRemote = true;
-                if (Array.isArray(data.accounts) && data.accounts.length > 0) {
-                    window.accounts = data.accounts;
-                }
-                if (typeof data.coverImgUrl === "string") {
-                    window.coverImgUrl = data.coverImgUrl;
-                }
-                if (typeof data.bioText === "string") {
-                    window.bioText = data.bioText;
-                }
-                if (data.activeStory && typeof data.activeStory === "object") {
-                    const localStoryUrl = window.activeStory && window.activeStory.mediaUrl;
-                    const mergedStory = { ...data.activeStory };
-                    if (!mergedStory.mediaUrl && localStoryUrl) mergedStory.mediaUrl = localStoryUrl;
-                    window.activeStory = mergedStory;
-                }
-                window.lastUpdatedAt = remoteUpdated;
-                window.initUI();
-                isApplyingRemote = false;
-            }
-        }, (err) => {
-            console.warn("مراقبة الملف الشخصي في السحابة متوقفة مؤقتاً:", err);
-        });
-
-        onSnapshot(postsRef, (snap) => {
-            if (!snap.exists()) {
-                if ((window.posts && window.posts.length > 0) || window.pendingCloudSave) {
-                    window.pendingCloudSave = false;
-                    window.syncToFirebaseCloud();
-                }
-                return;
-            }
-            const data = snap.data() || {};
-            if (Array.isArray(data.deletedPostIds)) {
-                window.deletedPostIds = Array.from(new Set([...(window.deletedPostIds || []), ...data.deletedPostIds.map(String)]));
-            }
-            if (Array.isArray(data.posts)) {
-                isApplyingRemote = true;
-                window.posts = mergePostsSafely(window.posts || [], data.posts, window.deletedPostIds || []);
-                window.renderFeed();
-                isApplyingRemote = false;
-            }
-        }, (err) => {
-            console.warn("مراقبة المنشورات في السحابة متوقفة مؤقتاً:", err);
-        });
-
-        window.cloudSyncReady = true;
-        if (window.pendingCloudSave) {
-            window.pendingCloudSave = false;
-            window.syncToFirebaseCloud();
-        }
     </script>
 </body>
 </html>
